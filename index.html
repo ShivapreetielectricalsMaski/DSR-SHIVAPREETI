@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src blob: https://*.supabase.co; connect-src https://*.supabase.co; base-uri 'none'">
+<meta name="robots" content="noindex">
+<title>CRI & Great White field app</title>
+<link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<style>
+:root{color-scheme:light;--bg:#f1f5f6;--card:#fff;--ink:#0f2530;--soft:#546b74;--line:#d3dfe3;--blue:#0a4d68;--link:#0a5f82;--amber:#f2a900;--money:#8a5200;--bad:#b3261e;--good:#17663f}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b161b;--card:#132229;--ink:#e7f0f2;--soft:#9db3bb;--line:#29404a;--link:#7cc8e8;--money:#f6bd4a;--bad:#ff8a80;--good:#6fd3a0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Mukta,system-ui,sans-serif}
+header{background:var(--blue);color:#fff;border-bottom:4px solid var(--amber);padding:10px 16px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:2}
+header small{display:block;color:#cfe3ea}
+main{max-width:760px;margin:auto;padding:14px}
+section,article{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+#login{max-width:380px;margin:9vh auto}
+h2{font-size:1.15rem;margin:0 0 8px}
+input,select,textarea,button,.pick{font:inherit;width:100%;min-height:48px;padding:10px 12px;margin:4px 0;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+button,.pick{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700;cursor:pointer;text-align:center}
+.pick{display:block;padding:18px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}
+:focus-visible,.pick:focus-within{outline:3px solid var(--amber)}
+button:disabled{opacity:.5}
+header button{width:auto;min-height:36px;padding:4px 14px;margin:0;background:none;border-color:#ffffff80}
+.primary{background:var(--amber);border-color:var(--amber);color:#16242b;font-size:1.15rem}
+.bar{position:sticky;bottom:0;background:var(--bg);padding:6px 0}
+.link{width:auto;min-height:0;padding:6px 0;background:none;border:0;color:var(--bad)}
+.row{display:flex;gap:8px;align-items:center}
+#agent{counter-reset:step}
+#agent section h2::before{counter-increment:step;content:counter(step);display:inline-grid;place-items:center;width:28px;height:28px;margin-right:8px;border-radius:50%;background:var(--blue);color:#fff;font-size:.95rem}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:8px 0 12px}
+@media(min-width:620px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stats div{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--amber);border-radius:10px;padding:10px 12px;color:var(--soft)}
+.stats b{display:block;font-size:1.35rem;color:var(--ink)}
+nav{display:flex;gap:6px;margin-bottom:10px}
+nav button{background:var(--card);border-color:var(--line);color:var(--ink)}
+nav button[aria-pressed=true]{background:var(--blue);color:#fff}
+img{display:block;max-width:100%;max-height:360px;border-radius:10px;margin-top:8px}
+a{color:var(--link)}
+small,.soft{color:var(--soft)}
+.money{color:var(--money);font-weight:700}
+.big{font-size:1.5rem}
+.good{color:var(--good)}.bad{color:var(--bad)}
+#toast{position:fixed;left:12px;right:12px;bottom:80px;max-width:480px;margin:auto;padding:12px 16px;border-radius:10px;background:var(--ink);color:var(--bg);z-index:3}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div><b>CRI Pumps & Great White</b><small id="title">Field app</small></div><button id="out" hidden>Log out</button></header>
+<main>
+<section id="login">
+  <h2>Log in to continue</h2>
+  <form id="form" onsubmit="return false">
+    <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+    <input id="pass" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button>Log in</button>
+  </form>
+  <div id="msg" class="bad" role="alert"></div>
+</section>
+<div id="agent" hidden>
+  <section><h2>Choose retailer</h2>
+    <input id="shop" list="shops" placeholder="Type name or PIN code"><datalist id="shops"></datalist>
+    <div id="due" class="money big"></div>
+  </section>
+  <section><h2>Photo and location</h2>
+    <label class="pick">Take shop photo<input id="photo" type="file" accept="image/*" capture="environment"></label>
+    <img id="preview" alt="Selected photo" hidden>
+    <div id="gps" class="soft">Location is recorded with the photo.</div>
+  </section>
+  <section><h2>Order</h2>
+    <input id="item" list="items" placeholder="Search item"><datalist id="items"></datalist>
+    <div class="row"><input id="qty" type="number" min="1" placeholder="Quantity"><button id="add">Add item</button></div>
+    <div id="lines"></div>
+  </section>
+  <section><h2>Payment</h2>
+    <div class="row"><input id="paid" type="number" min="0" placeholder="Amount ₹"><select id="mode"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank transfer</option></select></div>
+    <textarea id="note" placeholder="Note, cheque or UPI number, next visit date"></textarea>
+  </section>
+  <div class="bar"><button id="save" class="primary">Save visit</button></div>
+  <h2>Today’s visits</h2><div id="mine"></div>
+</div>
+<div id="admin" hidden>
+  <div class="row"><input id="from" type="date" aria-label="From date"><input id="to" type="date" aria-label="To date"></div>
+  <div id="sum" class="stats"></div>
+  <nav><button data-tab="visitsBox" aria-pressed="true">Visits</button><button data-tab="pendingBox" aria-pressed="false">Pending</button><button data-tab="importBox" aria-pressed="false">Import</button></nav>
+  <div id="visitsBox"><button id="csv">Download report</button><div id="visits"></div></div>
+  <section id="pendingBox" hidden><h2>Pending payments</h2><div id="pending"></div></section>
+  <section id="importBox" hidden><h2>Import from Excel</h2>
+    <label>Items: code, name, brand, price<input type="file" data-t="items" accept=".xlsx,.xls,.csv"></label>
+    <label>Retailers: code, name, zip, phone, pending (replaces pending amounts)<input type="file" data-t="retailers" accept=".xlsx,.xls,.csv"></label>
+  </section>
+</div>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>onerror=m=>{document.getElementById('msg').textContent='Error in index.html: '+m}</script>
+<script>
+// Paste your two Supabase values here
+const SUPABASE_URL='https://keiavcxjqbvrtxutvlqe.supabase.co';
+const SUPABASE_KEY='sb_publishable_zcA6w-U1IDDYPohm860oMA_ojI4pYgy';
+
+let sb;
+try{
+  const key=SUPABASE_KEY.trim();
+  if(key.startsWith('sb_secret_')||(key.startsWith('eyJ')&&atob(key.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')).includes('service_role')))
+    document.getElementById('msg').textContent='You pasted the SECRET key. Delete or rotate it in Supabase now and use the sb_publishable_ key.';
+  else{
+    const url=new URL(SUPABASE_URL.trim()).origin;
+    if(!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url)||key.startsWith('PASTE'))throw 0;
+    sb=supabase.createClient(url,key);
+  }
+}catch{document.getElementById('msg').textContent='Setup problem: check the two key lines in index.html. The URL must look like https://abcd.supabase.co';}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const rs=n=>'₹'+Number(n||0).toLocaleString('en-IN');
+const day=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const ok=({data,error})=>{if(error)throw new Error(error.message||'Request failed');return data};
+let timer,isBoss=false;
+function say(m){$('toast').textContent=m;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,6000)}
+onunhandledrejection=e=>say(e.reason?.message||e.reason);
+let shops=[],items=[],cart=[],pos=null,rows=[];
+
+const shopLabel=s=>`${s.name} | ${s.zip??''} | ${s.code}`;
+const itemLabel=i=>`${i.name} | ${i.brand??''} | ${i.code}`;
+const shopName=c=>shops.find(s=>s.code===c)?.name||c;
+const options=(list,fn)=>list.map(x=>`<option value="${esc(fn(x))}">`).join('');
+
+async function all(table){
+  let out=[],d,i=0;
+  do{d=ok(await sb.from(table).select('*').order('name').order('code').range(i,i+999));out.push(...d);i+=1000}while(d.length===1000);
+  return out;
+}
+
+async function start(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session)return;
+  const role=ok(await sb.rpc('my_role'));
+  if(!role){await sb.auth.signOut();throw new Error('This email has no role yet. Do step 3 in Supabase for it.')}
+  const isAdmin=isBoss=role==='admin';
+  [shops,items]=await Promise.all([all('retailers'),all('items')]);
+  $('login').hidden=true;$('out').hidden=false;
+  $(isAdmin?'admin':'agent').hidden=false;
+  $('title').textContent=isAdmin?'Admin panel':'Agent panel';
+  if(isAdmin){$('from').value=$('to').value=day();report()}
+  else{$('shops').innerHTML=options(shops,shopLabel);$('items').innerHTML=options(items,itemLabel);mine()}
+}
+const fail=e=>{$('msg').textContent=e.message;say(e.message)};
+$('form').onsubmit=async e=>{
+  e.preventDefault();if(!sb)return;$('msg').textContent='Logging in…';
+  try{ok(await sb.auth.signInWithPassword({email:$('email').value,password:$('pass').value}));await start();$('msg').textContent=''}
+  catch(err){fail(err)}
+};
+$('out').onclick=async()=>{await sb.auth.signOut();location.reload()};
+
+// Agent
+$('shop').onchange=()=>{const s=shops.find(x=>shopLabel(x)===$('shop').value);$('due').textContent=s?'Pending: '+rs(s.pending):''};
+$('photo').onchange=()=>{
+  pos=null;$('gps').className='soft';$('gps').textContent='Getting GPS…';
+  const f=$('photo').files[0];$('preview').hidden=!f;if(f)$('preview').src=URL.createObjectURL(f);
+  navigator.geolocation.getCurrentPosition(
+    p=>{pos=p.coords;$('gps').className='good';$('gps').textContent=`GPS captured, accurate to ${Math.round(pos.accuracy)} m`},
+    ()=>{$('gps').className='bad';$('gps').textContent='GPS failed. Turn on location, allow it, then take the photo again.'},
+    {enableHighAccuracy:true,timeout:20000,maximumAge:0});
+};
+const total=()=>cart.reduce((a,l)=>a+l.qty*l.price,0);
+function draw(){
+  $('lines').innerHTML=cart.map((l,n)=>`<div class="row"><span style="flex:1">${esc(l.name)} × ${l.qty}</span><a href="#" data-n="${n}">Remove</a></div>`).join('')+(cart.length?`<div class="money">Order total ${rs(total())}</div>`:'');
+}
+$('add').onclick=()=>{
+  const i=items.find(x=>itemLabel(x)===$('item').value),q=+$('qty').value;
+  if(!i||!(q>0))return say('Pick an item from the list and enter the quantity.');
+  cart.push({code:i.code,name:i.name,qty:q,price:+i.price||0});$('item').value=$('qty').value='';draw();
+};
+$('lines').onclick=e=>{if(e.target.dataset.n){e.preventDefault();cart.splice(e.target.dataset.n,1);draw()}};
+
+async function stamp(file,text){
+  const img=await createImageBitmap(file),k=Math.min(1,900/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=img.width*k;c.height=img.height*k;
+  const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);
+  x.fillStyle='#000a';x.fillRect(0,c.height-60,c.width,60);x.fillStyle='#fff';x.font='18px sans-serif';
+  text.forEach((t,n)=>x.fillText(t,10,c.height-36+n*24,c.width-20));
+  return new Promise(r=>c.toBlob(r,'image/jpeg',.6));
+}
+$('save').onclick=async()=>{
+  const s=shops.find(x=>shopLabel(x)===$('shop').value),f=$('photo').files[0];
+  if(!s||!f||!pos)return say('Select a retailer from the list, take a photo and wait for GPS.');
+  $('save').disabled=true;
+  try{
+    const {data:{user}}=await sb.auth.getUser();
+    const path=`${user.id}/${Date.now()}.jpg`;
+    const blob=await stamp(f,[`${s.name}, ${new Date().toLocaleString('en-IN')}`,`${pos.latitude.toFixed(6)}, ${pos.longitude.toFixed(6)}`]);
+    ok(await sb.storage.from('photos').upload(path,blob,{contentType:'image/jpeg'}));
+    ok(await sb.from('visits').insert({retailer:s.code,lat:pos.latitude,lng:pos.longitude,accuracy:pos.accuracy,photo:path,items:cart,order_total:total(),paid:+$('paid').value||0,mode:$('mode').value,note:$('note').value}));
+    say('Visit saved');setTimeout(()=>location.reload(),1200);
+  }catch(e){$('save').disabled=false;say(e.message)}
+};
+
+// Shared
+async function visits(from,to){
+  const a=new Date(from+'T00:00'),b=new Date(to+'T00:00');b.setDate(b.getDate()+1);
+  return ok(await sb.from('visits').select('*').gte('at',a.toISOString()).lt('at',b.toISOString()).eq('cancelled',false).order('at',{ascending:false}));
+}
+const card=(v,url)=>`<article><b>${esc(shopName(v.retailer))}</b><br><small>${new Date(v.at).toLocaleString('en-IN')}, ${esc(v.agent_email)}</small>
+<div>${v.items.map(l=>esc(l.name)+' × '+esc(l.qty)).join('<br>')}</div>
+<div>Order ${rs(v.order_total)}, <span class="money">received ${rs(v.paid)}</span> ${v.paid>0?esc(v.mode):''}</div>
+<div>${esc(v.note)}</div>
+<a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${+v.lat},${+v.lng}">See location on map</a> (±${Math.round(v.accuracy)} m)
+${url?`<img src="${esc(url)}" alt="Visit photo" loading="lazy">`:''}${isBoss?`<br><button class="link" data-del="${+v.id}">Cancel this entry</button>`:''}</article>`;
+async function mine(){const v=await visits(day(),day());$('mine').innerHTML=v.map(x=>card(x)).join('')||'No visits saved yet today.'}
+
+// Admin
+async function report(){
+  rows=await visits($('from').value,$('to').value);
+  const urls=rows.length?ok(await sb.storage.from('photos').createSignedUrls(rows.map(r=>r.photo),3600)):[];
+  const sum=k=>rows.reduce((a,r)=>a+Number(r[k]),0);
+  const due=shops.reduce((a,x)=>a+Math.max(0,x.pending),0);
+  $('sum').innerHTML=[['Visits',rows.length],['Orders',rs(sum('order_total'))],['Collected',rs(sum('paid'))],['Total pending',rs(due)]].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('');
+  $('visits').innerHTML=rows.map((r,n)=>card(r,urls[n]?.signedUrl)).join('')||'<p class="soft">No visits in these dates.</p>';
+  $('pending').innerHTML=shops.filter(s=>s.pending>0).sort((a,b)=>b.pending-a.pending).map(s=>`<div>${esc(s.name)} (${esc(s.zip)}) <span class="money">${rs(s.pending)}</span></div>`).join('')||'Nothing pending.';
+}
+$('from').onchange=$('to').onchange=report;
+$('csv').onclick=()=>{
+  const q=s=>{if(typeof s==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return `"${String(s??'').replace(/"/g,'""')}"`};
+  const out=[['Date','Agent','Retailer','Items','Order','Paid','Mode','Note','Latitude','Longitude'],
+    ...rows.map(r=>[new Date(r.at).toLocaleString('en-IN'),r.agent_email,shopName(r.retailer),r.items.map(l=>`${l.name} x${l.qty}`).join('; '),r.order_total,r.paid,r.mode,r.note,r.lat,r.lng])];
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+out.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));
+  a.download='visits.csv';a.click();
+};
+const cols={items:['code','name','brand','price'],retailers:['code','name','zip','phone','pending']};
+document.querySelectorAll('[data-t]').forEach(el=>el.onchange=async()=>{
+  const t=el.dataset.t,buf=await el.files[0].arrayBuffer();
+  let wb;try{wb=XLSX.read(buf)}catch{return say('Could not read this file. Save it as .xlsx and try again.')}
+  const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''}).map(r=>{
+    const low={};for(const k in r)low[k.trim().toLowerCase()]=r[k];
+    return Object.fromEntries(cols[t].map(c=>[c,c==='price'||c==='pending'?Number(String(low[c]??'').replace(/[^\d.-]/g,''))||0:String(low[c]??'').trim()]));
+  }).filter(r=>r.code&&r.name);
+  if(!data.length)return say('No rows found. Check the column headings in row 1.');
+  if(new Set(data.map(r=>r.code)).size<data.length)return say('Two rows have the same code. Make every code unique.');
+  for(let i=0;i<data.length;i+=500)ok(await sb.from(t).upsert(data.slice(i,i+500)));
+  say(data.length+' rows imported');setTimeout(()=>location.reload(),1200);
+});
+const tabs=document.querySelectorAll('[data-tab]');
+tabs.forEach(b=>b.onclick=()=>tabs.forEach(x=>{x.setAttribute('aria-pressed',x===b);$(x.dataset.tab).hidden=x!==b}));
+$('visits').onclick=async e=>{
+  const b=e.target;if(!b.dataset.del)return;
+  if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to cancel it';return}
+  b.disabled=true;ok(await sb.rpc('cancel_visit',{visit:+b.dataset.del}));
+  say('Entry cancelled');setTimeout(()=>location.reload(),1200);
+};
+if(sb)start().catch(fail);
+</script>
+</body>
+</html>
