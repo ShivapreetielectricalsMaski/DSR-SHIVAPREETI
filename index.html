@@ -91,8 +91,10 @@ small,.soft{color:var(--soft)}
   <div id="visitsBox"><button id="csv">Download report</button><div id="visits"></div></div>
   <section id="pendingBox" hidden><h2>Pending payments</h2><div id="pending"></div></section>
   <section id="importBox" hidden><h2>Import from Excel</h2>
-    <label>Items: code, name, brand, price<input type="file" data-t="items" accept=".xlsx,.xls,.csv"></label>
-    <label>Retailers: code, name, zip, phone, pending (replaces pending amounts)<input type="file" data-t="retailers" accept=".xlsx,.xls,.csv"></label>
+    <p class="soft">Any Excel or CSV file works. Row 1 should have headings such as Name, Code, Brand, Price (items) or Name, PIN code, Phone, Pending (retailers). Code and Pending are optional.</p>
+    <label>Items<input type="file" data-t="items" accept=".xlsx,.xls,.csv"></label>
+    <label>Retailers (pending amounts are replaced)<input type="file" data-t="retailers" accept=".xlsx,.xls,.csv"></label>
+    <div id="importMsg" role="status"></div>
   </section>
 </div>
 </main>
@@ -231,19 +233,53 @@ $('csv').onclick=()=>{
   a.href=URL.createObjectURL(new Blob(['\ufeff'+out.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));
   a.download='visits.csv';a.click();
 };
-const cols={items:['code','name','brand','price'],retailers:['code','name','zip','phone','pending']};
+const codeRe=/^(?!.*(hsn|gst)).*(code|sku|partno|modelno|itemno|productno)|^id$/;
+const want={
+  items:[['code',codeRe],['price',/price|rate|mrp|^dp$|cost|amount/],['brand',/brand|make|company|manufact/],['name',/name|item|product|descr|particulars/]],
+  retailers:[['zip',/zip|postal|^pin|pin$/],['phone',/phone|mobile|contact|whatsapp|cell/],['pending',/pend|outstanding|balance|due|receivable|amount/],['code',codeRe],['name',/name|shop|party|customer|dealer|firm|retailer|account/]]
+};
+const clean=v=>String(v??'').trim();
+const num=v=>Number(String(v??'').replace(/[^\d.-]/g,''))||0;
+function parse(t,wb){
+  let first=[];
+  for(const sn of wb.SheetNames){
+    const grid=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:''});
+    for(let r=0;r<Math.min(grid.length,15);r++){
+      const heads=grid[r].map(h=>clean(h).toLowerCase().replace(/[^a-z0-9]/g,''));
+      if(heads.filter(Boolean).length<2)continue;
+      if(!first.length)first=grid[r].map(clean).filter(Boolean);
+      const col={},used=new Set();
+      for(const [f,re] of want[t]){const i=heads.findIndex((h,k)=>h&&!used.has(k)&&re.test(h));if(i>=0){col[f]=i;used.add(i)}}
+      if(col.name===undefined)continue;
+      const seen=new Map(),data=[];
+      for(const row of grid.slice(r+1)){
+        const g=f=>col[f]===undefined?'':row[col[f]];
+        const name=clean(g('name'));if(!name)continue;
+        let code=clean(g('code'))||[name,clean(g('zip'))||clean(g('brand'))].filter(Boolean).join(' ');
+        const n=(seen.get(code)||0)+1;seen.set(code,n);
+        if(n>1){if(col.code!==undefined)throw new Error(`The code "${code}" appears more than once. Every code must be unique.`);code+=' #'+n}
+        data.push(t==='items'?{code,name,brand:clean(g('brand')),price:num(g('price'))}:{code,name,zip:clean(g('zip')),phone:clean(g('phone')),pending:num(g('pending'))});
+      }
+      if(!data.length)throw new Error('I found the headings but no rows under them.');
+      const used2=Object.entries(col).map(([f,i])=>`${f} = "${clean(grid[r][i])}"`).join(', ');
+      return {data,note:`Columns used: ${used2}.`+(col.code===undefined?' There was no code column, so names are used as codes.':'')};
+    }
+  }
+  throw new Error(`I could not find a Name column. Headings I saw: ${first.slice(0,8).join(', ')||'none'}. Rename the heading of that column to Name.`);
+}
 document.querySelectorAll('[data-t]').forEach(el=>el.onchange=async()=>{
-  const t=el.dataset.t,buf=await el.files[0].arrayBuffer();
-  let wb;try{wb=XLSX.read(buf)}catch{return say('Could not read this file. Save it as .xlsx and try again.')}
-  const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''}).map(r=>{
-    const low={};for(const k in r)low[k.trim().toLowerCase()]=r[k];
-    return Object.fromEntries(cols[t].map(c=>[c,c==='price'||c==='pending'?Number(String(low[c]??'').replace(/[^\d.-]/g,''))||0:String(low[c]??'').trim()]));
-  }).filter(r=>r.code&&r.name);
-  if(!data.length)return say('No rows found. Check the column headings in row 1.');
-  if(new Set(data.map(r=>r.code)).size<data.length)return say('Two rows have the same code. Make every code unique.');
-  for(let i=0;i<data.length;i+=500)ok(await sb.from(t).upsert(data.slice(i,i+500)));
-  say(data.length+' rows imported');setTimeout(()=>location.reload(),1200);
+  const t=el.dataset.t,msg=$('importMsg');msg.className='soft';msg.textContent='Reading file…';
+  try{
+    const buf=await el.files[0].arrayBuffer();let wb;
+    try{wb=XLSX.read(buf)}catch{throw new Error('Could not read this file. Save it as .xlsx and try again.')}
+    const {data,note}=parse(t,wb);
+    for(let i=0;i<data.length;i+=500)ok(await sb.from(t).upsert(data.slice(i,i+500)));
+    [shops,items]=await Promise.all([all('retailers'),all('items')]);report();
+    msg.className='good';msg.textContent=`${data.length} ${t} imported. ${note}`;
+  }catch(e){msg.className='bad';msg.textContent=e.message}
+  el.value='';
 });
+
 const tabs=document.querySelectorAll('[data-tab]');
 tabs.forEach(b=>b.onclick=()=>tabs.forEach(x=>{x.setAttribute('aria-pressed',x===b);$(x.dataset.tab).hidden=x!==b}));
 $('visits').onclick=async e=>{
