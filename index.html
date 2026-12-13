@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src blob: https://*.supabase.co; connect-src https://*.supabase.co; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data: https://*.supabase.co; manifest-src 'self'; connect-src https://*.supabase.co; base-uri 'none'">
 <meta name="robots" content="noindex">
+<meta name="theme-color" content="#0a4d68">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Field App">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>CRI & Great White field app</title>
 <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.min.js"></script>
@@ -41,6 +48,7 @@ nav{display:flex;gap:6px;margin-bottom:10px}
 nav button{background:var(--card);border-color:var(--line);color:var(--ink)}
 nav button[aria-pressed=true]{background:var(--blue);color:#fff}
 img{display:block;max-width:100%;max-height:360px;border-radius:10px;margin-top:8px}
+video{display:block;width:100%;border-radius:10px;margin-top:8px;background:#000}
 a{color:var(--link)}
 small,.soft{color:var(--soft)}
 .money{color:var(--money);font-weight:700}
@@ -53,7 +61,8 @@ small,.soft{color:var(--soft)}
 <body>
 <header><div><b>CRI Pumps & Great White</b><small id="title">Field app</small></div><button id="out" hidden>Log out</button></header>
 <main>
-<section id="login">
+<section id="boot" class="soft">Loading…</section>
+<section id="login" hidden>
   <h2>Log in to continue</h2>
   <form id="form" onsubmit="return false">
     <input id="email" type="email" placeholder="Email" autocomplete="username" required>
@@ -68,9 +77,11 @@ small,.soft{color:var(--soft)}
     <div id="due" class="money big"></div>
   </section>
   <section><h2>Photo and location</h2>
-    <label class="pick">Take shop photo<input id="photo" type="file" accept="image/*" capture="environment"></label>
-    <img id="preview" alt="Selected photo" hidden>
-    <div id="gps" class="soft">Location is recorded with the photo.</div>
+    <button id="cam">Open camera</button>
+    <video id="live" playsinline muted hidden></video>
+    <button id="snap" class="primary" hidden>Take photo</button>
+    <img id="preview" alt="Visit photo" hidden>
+    <div id="gps" class="soft">The photo is taken live with the camera. Gallery photos are not allowed.</div>
   </section>
   <section><h2>Order</h2>
     <input id="item" list="items" placeholder="Search item"><datalist id="items"></datalist>
@@ -99,7 +110,7 @@ small,.soft{color:var(--soft)}
 </div>
 </main>
 <div id="toast" role="status" hidden></div>
-<script>onerror=m=>{document.getElementById('msg').textContent='Error in index.html: '+m}</script>
+<script>onerror=m=>{document.getElementById('msg').textContent='Error in index.html: '+m;document.getElementById('boot').hidden=true;document.getElementById('login').hidden=false}</script>
 <script>
 // Paste your two Supabase values here
 const SUPABASE_URL='https://keiavcxjqbvrtxutvlqe.supabase.co';
@@ -139,35 +150,60 @@ async function all(table){
 
 async function start(){
   const {data:{session}}=await sb.auth.getSession();
-  if(!session)return;
+  if(!session){$('boot').hidden=true;$('login').hidden=false;return}
   const role=ok(await sb.rpc('my_role'));
   if(!role){await sb.auth.signOut();throw new Error('This email has no role yet. Do step 3 in Supabase for it.')}
   const isAdmin=isBoss=role==='admin';
   [shops,items]=await Promise.all([all('retailers'),all('items')]);
-  $('login').hidden=true;$('out').hidden=false;
+  $('boot').hidden=true;$('login').hidden=true;$('out').hidden=false;
   $(isAdmin?'admin':'agent').hidden=false;
   $('title').textContent=isAdmin?'Admin panel':'Agent panel';
   if(isAdmin){$('from').value=$('to').value=day();report()}
-  else{$('shops').innerHTML=options(shops,shopLabel);$('items').innerHTML=options(items,itemLabel);mine()}
+  else{$('shops').innerHTML=options(shops,shopLabel);$('items').innerHTML=options(items,itemLabel);mine();restore()}
 }
-const fail=e=>{$('msg').textContent=e.message;say(e.message)};
+const fail=e=>{$('boot').hidden=true;$('login').hidden=false;$('msg').textContent=e.message;say(e.message)};
 $('form').onsubmit=async e=>{
   e.preventDefault();if(!sb)return;$('msg').textContent='Logging in…';
   try{ok(await sb.auth.signInWithPassword({email:$('email').value,password:$('pass').value}));await start();$('msg').textContent=''}
   catch(err){fail(err)}
 };
-$('out').onclick=async()=>{await sb.auth.signOut();location.reload()};
+$('out').onclick=async()=>{await sb.auth.signOut();localStorage.removeItem('draft');location.reload()};
 
 // Agent
 $('shop').onchange=()=>{const s=shops.find(x=>shopLabel(x)===$('shop').value);$('due').textContent=s?'Pending: '+rs(s.pending):''};
-$('photo').onchange=()=>{
-  pos=null;$('gps').className='soft';$('gps').textContent='Getting GPS…';
-  const f=$('photo').files[0];$('preview').hidden=!f;if(f)$('preview').src=URL.createObjectURL(f);
-  navigator.geolocation.getCurrentPosition(
-    p=>{pos=p.coords;$('gps').className='good';$('gps').textContent=`GPS captured, accurate to ${Math.round(pos.accuracy)} m`},
-    ()=>{$('gps').className='bad';$('gps').textContent='GPS failed. Turn on location, allow it, then take the photo again.'},
-    {enableHighAccuracy:true,timeout:20000,maximumAge:0});
+let stream,watch=null,shot=null;
+const draft=()=>{if(isBoss)return;try{localStorage.setItem('draft',JSON.stringify({shop:$('shop').value,cart,paid:$('paid').value,mode:$('mode').value,note:$('note').value,shot}))}catch{}};
+['shop','paid','mode','note'].forEach(i=>$(i).addEventListener('input',draft));
+function restore(){try{
+  const d=JSON.parse(localStorage.getItem('draft')||'null');if(!d)return;
+  $('shop').value=d.shop||'';$('paid').value=d.paid||'';$('mode').value=d.mode||'Cash';$('note').value=d.note||'';cart=d.cart||[];shot=d.shot||null;
+  $('shop').onchange();draw();
+  if(shot){$('preview').src=shot.url;$('preview').hidden=false;$('cam').textContent='Retake photo'}
+}catch{}}
+function stopCam(){stream?.getTracks().forEach(t=>t.stop());$('live').hidden=true;$('snap').hidden=true;$('cam').hidden=false;if(watch!=null){navigator.geolocation.clearWatch(watch);watch=null}}
+$('cam').onclick=async()=>{
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false})}
+  catch{return say('Camera is blocked. Allow the camera for this site in your browser settings.')}
+  shot=null;pos=null;$('preview').hidden=true;$('gps').className='soft';$('gps').textContent='Getting GPS…';
+  $('live').srcObject=stream;await $('live').play();$('live').hidden=false;$('snap').hidden=false;$('cam').hidden=true;
+  watch=navigator.geolocation.watchPosition(
+    p=>{pos=p.coords;$('gps').className='good';$('gps').textContent=`GPS locked, accurate to ${Math.round(pos.accuracy)} m`},
+    ()=>{$('gps').className='bad';$('gps').textContent='GPS failed. Turn on location and allow it for this site.'},
+    {enableHighAccuracy:true,maximumAge:0,timeout:20000});
 };
+$('snap').onclick=()=>{
+  const v=$('live'),s=shops.find(x=>shopLabel(x)===$('shop').value);
+  if(!s)return say('Choose the retailer first.');
+  if(!pos)return say('Wait for GPS to lock, then take the photo.');
+  const k=Math.min(1,900/Math.max(v.videoWidth,v.videoHeight)),c=document.createElement('canvas');
+  c.width=v.videoWidth*k;c.height=v.videoHeight*k;
+  const x=c.getContext('2d');x.drawImage(v,0,0,c.width,c.height);
+  x.fillStyle='#000a';x.fillRect(0,c.height-60,c.width,60);x.fillStyle='#fff';x.font='18px sans-serif';
+  [`${s.name}, ${new Date().toLocaleString('en-IN')}`,`${pos.latitude.toFixed(6)}, ${pos.longitude.toFixed(6)}`].forEach((t,n)=>x.fillText(t,10,c.height-36+n*24,c.width-20));
+  shot={url:c.toDataURL('image/jpeg',.6),lat:pos.latitude,lng:pos.longitude,acc:pos.accuracy};
+  stopCam();$('preview').src=shot.url;$('preview').hidden=false;$('cam').textContent='Retake photo';draft();
+};
+const _draw=draw;draw=()=>{_draw();draft()};
 const total=()=>cart.reduce((a,l)=>a+l.qty*l.price,0);
 function draw(){
   $('lines').innerHTML=cart.map((l,n)=>`<div class="row"><span style="flex:1">${esc(l.name)} × ${l.qty}</span><a href="#" data-n="${n}">Remove</a></div>`).join('')+(cart.length?`<div class="money">Order total ${rs(total())}</div>`:'');
@@ -179,25 +215,19 @@ $('add').onclick=()=>{
 };
 $('lines').onclick=e=>{if(e.target.dataset.n){e.preventDefault();cart.splice(e.target.dataset.n,1);draw()}};
 
-async function stamp(file,text){
-  const img=await createImageBitmap(file),k=Math.min(1,900/Math.max(img.width,img.height)),c=document.createElement('canvas');
-  c.width=img.width*k;c.height=img.height*k;
-  const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);
-  x.fillStyle='#000a';x.fillRect(0,c.height-60,c.width,60);x.fillStyle='#fff';x.font='18px sans-serif';
-  text.forEach((t,n)=>x.fillText(t,10,c.height-36+n*24,c.width-20));
-  return new Promise(r=>c.toBlob(r,'image/jpeg',.6));
-}
 $('save').onclick=async()=>{
-  const s=shops.find(x=>shopLabel(x)===$('shop').value),f=$('photo').files[0];
-  if(!s||!f||!pos)return say('Select a retailer from the list, take a photo and wait for GPS.');
+  const s=shops.find(x=>shopLabel(x)===$('shop').value);
+  if(!s||!shot)return say('Choose a retailer and take the photo with the camera.');
   $('save').disabled=true;
   try{
     const {data:{user}}=await sb.auth.getUser();
     const path=`${user.id}/${Date.now()}.jpg`;
-    const blob=await stamp(f,[`${s.name}, ${new Date().toLocaleString('en-IN')}`,`${pos.latitude.toFixed(6)}, ${pos.longitude.toFixed(6)}`]);
+    const bin=atob(shot.url.split(',')[1]),bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    const blob=new Blob([bytes],{type:'image/jpeg'});
     ok(await sb.storage.from('photos').upload(path,blob,{contentType:'image/jpeg'}));
-    ok(await sb.from('visits').insert({retailer:s.code,lat:pos.latitude,lng:pos.longitude,accuracy:pos.accuracy,photo:path,items:cart,order_total:total(),paid:+$('paid').value||0,mode:$('mode').value,note:$('note').value}));
-    say('Visit saved');setTimeout(()=>location.reload(),1200);
+    ok(await sb.from('visits').insert({retailer:s.code,lat:shot.lat,lng:shot.lng,accuracy:shot.acc,photo:path,items:cart,order_total:total(),paid:+$('paid').value||0,mode:$('mode').value,note:$('note').value}));
+    localStorage.removeItem('draft');say('Visit saved');setTimeout(()=>location.reload(),1200);
   }catch(e){$('save').disabled=false;say(e.message)}
 };
 
@@ -288,7 +318,7 @@ $('visits').onclick=async e=>{
   b.disabled=true;ok(await sb.rpc('cancel_visit',{visit:+b.dataset.del}));
   say('Entry cancelled');setTimeout(()=>location.reload(),1200);
 };
-if(sb)start().catch(fail);
+if(sb)start().catch(fail);else{$('boot').hidden=true;$('login').hidden=false}
 </script>
 </body>
 </html>
