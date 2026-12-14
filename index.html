@@ -72,6 +72,13 @@ small,.soft{color:var(--soft)}
   <div id="msg" class="bad" role="alert"></div>
 </section>
 <div id="agent" hidden>
+  <article id="dayBox"><h2>Today</h2>
+    <div id="dayInfo" class="soft">Loading…</div>
+    <div id="tot" class="money"></div>
+    <textarea id="dayNote" placeholder="End-of-day note (optional)" hidden></textarea>
+    <button id="dayBtn" class="primary" hidden>Start day</button>
+  </article>
+  <div id="work" hidden>
   <section><h2>Choose retailer</h2>
     <input id="shop" list="shops" placeholder="Type name or PIN code"><datalist id="shops"></datalist>
     <div id="due" class="money big"></div>
@@ -94,12 +101,14 @@ small,.soft{color:var(--soft)}
   </section>
   <div class="bar"><button id="save" class="primary">Save visit</button></div>
   <h2>Today’s visits</h2><div id="mine"></div>
+  </div>
 </div>
 <div id="admin" hidden>
   <div class="row"><input id="from" type="date" aria-label="From date"><input id="to" type="date" aria-label="To date"></div>
   <div id="sum" class="stats"></div>
-  <nav><button data-tab="visitsBox" aria-pressed="true">Visits</button><button data-tab="pendingBox" aria-pressed="false">Pending</button><button data-tab="importBox" aria-pressed="false">Import</button></nav>
-  <div id="visitsBox"><button id="csv">Download report</button><div id="visits"></div></div>
+  <nav><button data-tab="dsrBox" aria-pressed="true">Day report</button><button data-tab="visitsBox" aria-pressed="false">Visits</button><button data-tab="pendingBox" aria-pressed="false">Pending</button><button data-tab="importBox" aria-pressed="false">Import</button></nav>
+  <div id="dsrBox"><div id="dsr"></div></div>
+  <div id="visitsBox" hidden><button id="csv">Download report</button><div id="visits"></div></div>
   <section id="pendingBox" hidden><h2>Pending payments</h2><div id="pending"></div></section>
   <section id="importBox" hidden><h2>Import from Excel</h2>
     <p class="soft">Any Excel or CSV file works. Row 1 should have headings such as Name, Code, Brand, Price (items) or Name, PIN code, Phone, Pending (retailers). Code and Pending are optional.</p>
@@ -159,7 +168,7 @@ async function start(){
   $(isAdmin?'admin':'agent').hidden=false;
   $('title').textContent=isAdmin?'Admin panel':'Agent panel';
   if(isAdmin){$('from').value=$('to').value=day();report()}
-  else{$('shops').innerHTML=options(shops,shopLabel);$('items').innerHTML=options(items,itemLabel);mine();restore()}
+  else{$('shops').innerHTML=options(shops,shopLabel);$('items').innerHTML=options(items,itemLabel);mine();restore();await dayState()}
 }
 const fail=e=>{$('boot').hidden=true;$('login').hidden=false;$('msg').textContent=e.message;say(e.message)};
 $('form').onsubmit=async e=>{
@@ -242,11 +251,17 @@ const card=(v,url)=>`<article><b>${esc(shopName(v.retailer))}</b><br><small>${ne
 <div>${esc(v.note)}</div>
 <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${+v.lat},${+v.lng}">See location on map</a> (±${Math.round(v.accuracy)} m)
 ${url?`<img src="${esc(url)}" alt="Visit photo" loading="lazy">`:''}${isBoss?`<br><button class="link" data-del="${+v.id}">Cancel this entry</button>`:''}</article>`;
-async function mine(){const v=await visits(day(),day());$('mine').innerHTML=v.map(x=>card(x)).join('')||'No visits saved yet today.'}
+async function mine(){
+  const v=await visits(day(),day());
+  $('mine').innerHTML=v.map(x=>card(x)).join('')||'No visits saved yet today.';
+  $('tot').textContent=`Today: ${v.length} visits, orders ${rs(v.reduce((a,x)=>a+Number(x.order_total),0))}, collected ${rs(v.reduce((a,x)=>a+Number(x.paid),0))}`;
+}
 
 // Admin
 async function report(){
   rows=await visits($('from').value,$('to').value);
+  try{shiftRows=ok(await sb.from('shifts').select('*').gte('day',$('from').value).lte('day',$('to').value))}catch{shiftRows=[]}
+  buildDsr();showDsr();
   const urls=rows.length?ok(await sb.storage.from('photos').createSignedUrls(rows.map(r=>r.photo),3600)):[];
   const sum=k=>rows.reduce((a,r)=>a+Number(r[k]),0);
   const due=shops.reduce((a,x)=>a+Math.max(0,x.pending),0);
@@ -309,6 +324,78 @@ document.querySelectorAll('[data-t]').forEach(el=>el.onchange=async()=>{
   }catch(e){msg.className='bad';msg.textContent=e.message}
   el.value='';
 });
+
+// Start / end day (agent)
+let shift=null,shiftRows=[],dsr=[];
+const hm=t=>new Date(t).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'});
+const here=()=>new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(p=>res(p.coords),()=>rej(new Error('GPS failed. Turn on location and allow it for this site.')),{enableHighAccuracy:true,timeout:20000,maximumAge:0}));
+async function dayState(){
+  try{
+    const s=ok(await sb.from('shifts').select('*').order('start_at',{ascending:false}).limit(1));
+    shift=s[0]&&s[0].day===day()?s[0]:null;
+  }catch{$('dayInfo').textContent='Day tracking is not ready. Ask the admin to run add-day-report.sql.';$('work').hidden=false;return}
+  const open=shift&&!shift.end_at;
+  $('dayInfo').textContent=!shift?'Your day has not started.':open?'Day started at '+hm(shift.start_at):`Day ended. ${hm(shift.start_at)} to ${hm(shift.end_at)}.`;
+  $('dayBtn').textContent=shift?'End day':'Start day';$('dayBtn').hidden=!!shift&&!open;
+  $('dayNote').hidden=!open;$('work').hidden=!open;
+}
+$('dayBtn').onclick=async()=>{
+  const b=$('dayBtn');
+  if(shift&&!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to end the day';return}
+  b.disabled=true;
+  try{
+    const p=await here();
+    if(shift)ok(await sb.rpc('end_day',{lat:p.latitude,lng:p.longitude,note:$('dayNote').value}));
+    else ok(await sb.rpc('start_day',{lat:p.latitude,lng:p.longitude}));
+    delete b.dataset.sure;await dayState();
+  }catch(e){say(e.message);delete b.dataset.sure;b.textContent=shift?'End day':'Start day'}
+  b.disabled=false;
+};
+
+// Day report (admin)
+const dist=(a,b)=>{const r=Math.PI/180,x=Math.sin((b[0]-a[0])*r/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin((b[1]-a[1])*r/2)**2;return 12742*Math.asin(Math.sqrt(x))};
+const pl=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+const dur=m=>m>=60?`${Math.floor(m/60)} h ${Math.round(m%60)} m`:`${Math.round(m)} m`;
+const day0=t=>{const d=new Date(t);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const mapLink=(a,b,t)=>`<a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${+a},${+b}">${t}</a>`;
+function buildDsr(){
+  const g=new Map(),slot=(e,d)=>{const k=e+'|'+d;if(!g.has(k))g.set(k,{email:e,d,v:[],s:null});return g.get(k)};
+  shiftRows.forEach(s=>slot(s.agent_email,s.day).s=s);
+  rows.forEach(r=>slot(r.agent_email,day0(r.at)).v.push(r));
+  dsr=[...g.values()].sort((a,b)=>b.d.localeCompare(a.d)||a.email.localeCompare(b.email)).map(x=>{
+    const v=x.v.sort((a,b)=>new Date(a.at)-new Date(b.at)),s=x.s,who=String(x.email).split('@')[0];
+    const sum=k=>v.reduce((a,r)=>a+Number(r[k]),0),orders=v.filter(r=>r.order_total>0),pays=v.filter(r=>r.paid>0);
+    const modes={};pays.forEach(r=>modes[r.mode]=(modes[r.mode]||0)+Number(r.paid));
+    const pts=[s&&[s.start_lat,s.start_lng],...v.map(r=>[r.lat,r.lng]),s?.end_at&&[s.end_lat,s.end_lng]].filter(Boolean);
+    let km=0;for(let i=1;i<pts.length;i++)km+=dist(pts[i-1],pts[i]);
+    const top=(a,k)=>a.reduce((m,r)=>!m||r[k]>m[k]?r:m,null),bo=top(orders,'order_total'),bp=top(pays,'paid');
+    let gap=null;for(let i=1;i<v.length;i++){const m=(new Date(v[i].at)-new Date(v[i-1].at))/6e4;if(m>90&&(!gap||m>gap.m))gap={m,a:v[i-1].at,b:v[i].at}}
+    const weak=v.filter(r=>r.accuracy>100).length,idle=v.filter(r=>!(r.order_total>0)&&!(r.paid>0)).length;
+    const endT=s?(s.end_at?new Date(s.end_at):v.length?new Date(v[v.length-1].at):new Date(s.start_at)):null;
+    const flags=[gap&&`a gap of ${dur(gap.m)} between ${hm(gap.a)} and ${hm(gap.b)}`,weak&&`${weak} visit${weak>1?'s':''} with weak GPS (over 100 m)`,idle&&`${idle} visit${idle>1?'s':''} with no order and no payment`,!s&&v.length&&'visits recorded without a Start day',s&&!s.end_at&&x.d<day()&&'the day was never ended'].filter(Boolean);
+    const text=[
+      !s?`${who} did not press Start day.`:`${who} started at ${hm(s.start_at)}`+(s.end_at?` and ended at ${hm(s.end_at)} (${dur((endT-new Date(s.start_at))/6e4)} in the field).`:' and has not ended the day yet.'),
+      `${pl(v.length,'visit')} to ${pl(new Set(v.map(r=>r.retailer)).size,'retailer')}, ${pl(orders.length,'order')} worth ${rs(sum('order_total'))}, ${rs(sum('paid'))} collected`+(pays.length?` (${Object.entries(modes).map(([m,a])=>m+' '+rs(a)).join(', ')}).`:'.'),
+      km>0?`About ${km.toFixed(1)} km covered (straight-line, so the real distance is higher).`:'',
+      bo?`Biggest order: ${shopName(bo.retailer)} (${rs(bo.order_total)}).`:'',
+      bp?`Biggest collection: ${shopName(bp.retailer)} (${rs(bp.paid)}).`:'',
+      flags.length?'Points to check: '+flags.join('; ')+'.':'Nothing unusual to flag.',
+      s?.end_note?'Agent note: '+s.end_note:''
+    ].filter(Boolean).join(' ');
+    return {...x,v,who,text};
+  });
+}
+function showDsr(){
+  $('dsr').innerHTML=dsr.map((x,i)=>`<article><b>${esc(x.who)}, ${new Date(x.d+'T00:00').toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'})}</b>
+<p>${esc(x.text)}</p>${x.s?`<small>${mapLink(x.s.start_lat,x.s.start_lng,'Start location')}${x.s.end_at?' | '+mapLink(x.s.end_lat,x.s.end_lng,'End location'):''}</small>`:''}
+<button data-copy="${i}">Copy for AI</button></article>`).join('')||'<p class="soft">No activity in these dates.</p>';
+}
+$('dsr').onclick=async e=>{
+  const i=e.target.dataset.copy;if(i===undefined)return;
+  const x=dsr[i],log=x.v.map(r=>`${hm(r.at)} ${shopName(r.retailer)}: order ${rs(r.order_total)}, paid ${rs(r.paid)} ${r.mode||''}, GPS ±${Math.round(r.accuracy)} m${r.note?', note: '+r.note:''}`).join('\n');
+  const msg=`You are an assistant to a pump and electrical goods distributor in India. Below is one field agent's daily sales report (DSR). Write a short summary for the owner: what went well, what looks wrong or risky, which retailers need follow-up for payment, and 3 suggestions for tomorrow. Be plain and specific.\n\n${x.text}\n\nVisit log:\n${log}`;
+  try{await navigator.clipboard.writeText(msg);say('Copied. Paste it into Claude or ChatGPT.')}catch{say('Could not copy. Allow clipboard access and try again.')}
+};
 
 const tabs=document.querySelectorAll('[data-tab]');
 tabs.forEach(b=>b.onclick=()=>tabs.forEach(x=>{x.setAttribute('aria-pressed',x===b);$(x.dataset.tab).hidden=x!==b}));
