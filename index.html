@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data: https://*.supabase.co; manifest-src 'self'; connect-src https://*.supabase.co; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data: https://*.supabase.co; manifest-src 'self'; worker-src 'self'; connect-src https://*.supabase.co; base-uri 'none'">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0a4d68">
 <meta name="mobile-web-app-capable" content="yes">
@@ -75,8 +75,12 @@ small,.soft{color:var(--soft)}
   <article id="dayBox"><h2>Today</h2>
     <div id="dayInfo" class="soft">Loading…</div>
     <div id="tot" class="money"></div>
+    <div id="pushInfo" class="soft"></div>
+    <button id="pushBtn" hidden>Turn on reminders</button>
     <textarea id="dayNote" placeholder="End-of-day note (optional)" hidden></textarea>
     <button id="dayBtn" class="primary" hidden>Start day</button>
+    <select id="leaveWhy" hidden></select>
+    <button id="leaveBtn" hidden>I’m on leave today</button>
   </article>
   <div id="work" hidden>
   <section><h2>Choose retailer</h2>
@@ -94,10 +98,12 @@ small,.soft{color:var(--soft)}
     <input id="item" list="items" placeholder="Search item"><datalist id="items"></datalist>
     <div class="row"><input id="qty" type="number" min="1" placeholder="Quantity"><button id="add">Add item</button></div>
     <div id="lines"></div>
+    <select id="noOrder" hidden></select>
   </section>
   <section><h2>Payment</h2>
     <div class="row"><input id="paid" type="number" min="0" placeholder="Amount ₹"><select id="mode"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank transfer</option></select></div>
-    <textarea id="note" placeholder="Note, cheque or UPI number, next visit date"></textarea>
+    <select id="noPay" hidden></select>
+    <textarea id="note" placeholder="Note, cheque or UPI number, next visit date. Write it here if you choose Other."></textarea>
   </section>
   <div class="bar"><button id="save" class="primary">Save visit</button></div>
   <h2>Today’s visits</h2><div id="mine"></div>
@@ -107,7 +113,7 @@ small,.soft{color:var(--soft)}
   <div class="row"><input id="from" type="date" aria-label="From date"><input id="to" type="date" aria-label="To date"></div>
   <div id="sum" class="stats"></div>
   <nav><button data-tab="dsrBox" aria-pressed="true">Day report</button><button data-tab="visitsBox" aria-pressed="false">Visits</button><button data-tab="pendingBox" aria-pressed="false">Pending</button><button data-tab="importBox" aria-pressed="false">Import</button></nav>
-  <div id="dsrBox"><div id="dsr"></div></div>
+  <div id="dsrBox"><button id="testPush">Send test notification to phones</button><div id="dsr"></div></div>
   <div id="visitsBox" hidden><button id="csv">Download report</button><div id="visits"></div></div>
   <section id="pendingBox" hidden><h2>Pending payments</h2><div id="pending"></div></section>
   <section id="importBox" hidden><h2>Import from Excel</h2>
@@ -122,8 +128,8 @@ small,.soft{color:var(--soft)}
 <script>onerror=m=>{document.getElementById('msg').textContent='Error in index.html: '+m;document.getElementById('boot').hidden=true;document.getElementById('login').hidden=false}</script>
 <script>
 // Paste your two Supabase values here
-const SUPABASE_URL='https://keiavcxjqbvrtxutvlqe.supabase.co';
-const SUPABASE_KEY='sb_publishable_zcA6w-U1IDDYPohm860oMA_ojI4pYgy';
+const SUPABASE_URL='PASTE_PROJECT_URL';
+const SUPABASE_KEY='PASTE_PUBLISHABLE_OR_ANON_KEY';
 
 let sb;
 try{
@@ -167,8 +173,8 @@ async function start(){
   $('boot').hidden=true;$('login').hidden=true;$('out').hidden=false;
   $(isAdmin?'admin':'agent').hidden=false;
   $('title').textContent=isAdmin?'Admin panel':'Agent panel';
-  if(isAdmin){$('from').value=$('to').value=day();report()}
-  else{$('shops').innerHTML=options(shops,shopLabel);$('items').innerHTML=options(items,itemLabel);mine();restore();await dayState()}
+  if(isAdmin){await tidy();$('from').value=$('to').value=day();report()}
+  else{$('shops').innerHTML=options(shops,shopLabel);$('items').innerHTML=options(items,itemLabel);mine();restore();refreshWhy();await dayState();setupPush()}
 }
 const fail=e=>{$('boot').hidden=true;$('login').hidden=false;$('msg').textContent=e.message;say(e.message)};
 $('form').onsubmit=async e=>{
@@ -181,11 +187,11 @@ $('out').onclick=async()=>{await sb.auth.signOut();localStorage.removeItem('draf
 // Agent
 $('shop').onchange=()=>{const s=shops.find(x=>shopLabel(x)===$('shop').value);$('due').textContent=s?'Pending: '+rs(s.pending):''};
 let stream,watch=null,shot=null;
-const draft=()=>{if(isBoss)return;try{localStorage.setItem('draft',JSON.stringify({shop:$('shop').value,cart,paid:$('paid').value,mode:$('mode').value,note:$('note').value,shot}))}catch{}};
+const draft=()=>{if(isBoss)return;try{localStorage.setItem('draft',JSON.stringify({shop:$('shop').value,cart,paid:$('paid').value,mode:$('mode').value,note:$('note').value,noOrder:$('noOrder').value,noPay:$('noPay').value,shot}))}catch{}};
 ['shop','paid','mode','note'].forEach(i=>$(i).addEventListener('input',draft));
 function restore(){try{
   const d=JSON.parse(localStorage.getItem('draft')||'null');if(!d)return;
-  $('shop').value=d.shop||'';$('paid').value=d.paid||'';$('mode').value=d.mode||'Cash';$('note').value=d.note||'';cart=d.cart||[];shot=d.shot||null;
+  $('shop').value=d.shop||'';$('paid').value=d.paid||'';$('mode').value=d.mode||'Cash';$('note').value=d.note||'';$('noOrder').value=d.noOrder||'';$('noPay').value=d.noPay||'';cart=d.cart||[];shot=d.shot||null;
   $('shop').onchange();draw();
   if(shot){$('preview').src=shot.url;$('preview').hidden=false;$('cam').textContent='Retake photo'}
 }catch{}}
@@ -212,7 +218,7 @@ $('snap').onclick=()=>{
   shot={url:c.toDataURL('image/jpeg',.6),lat:pos.latitude,lng:pos.longitude,acc:pos.accuracy};
   stopCam();$('preview').src=shot.url;$('preview').hidden=false;$('cam').textContent='Retake photo';draft();
 };
-const _draw=draw;draw=()=>{_draw();draft()};
+const _draw=draw;draw=()=>{_draw();refreshWhy();draft()};
 const total=()=>cart.reduce((a,l)=>a+l.qty*l.price,0);
 function draw(){
   $('lines').innerHTML=cart.map((l,n)=>`<div class="row"><span style="flex:1">${esc(l.name)} × ${l.qty}</span><a href="#" data-n="${n}">Remove</a></div>`).join('')+(cart.length?`<div class="money">Order total ${rs(total())}</div>`:'');
@@ -227,6 +233,8 @@ $('lines').onclick=e=>{if(e.target.dataset.n){e.preventDefault();cart.splice(e.t
 $('save').onclick=async()=>{
   const s=shops.find(x=>shopLabel(x)===$('shop').value);
   if(!s||!shot)return say('Choose a retailer and take the photo with the camera.');
+  const hasPay=(+$('paid').value||0)>0,oR=cart.length?null:reasonOf('noOrder'),pR=hasPay?null:reasonOf('noPay');
+  if((!cart.length&&!oR)||(!hasPay&&!pR))return say(`Give a reason for ${[!cart.length&&!oR&&'no order',!hasPay&&!pR&&'no payment'].filter(Boolean).join(' and ')}. If you choose Other, write it in the note.`);
   $('save').disabled=true;
   try{
     const {data:{user}}=await sb.auth.getUser();
@@ -235,7 +243,7 @@ $('save').onclick=async()=>{
     for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
     const blob=new Blob([bytes],{type:'image/jpeg'});
     ok(await sb.storage.from('photos').upload(path,blob,{contentType:'image/jpeg'}));
-    ok(await sb.from('visits').insert({retailer:s.code,lat:shot.lat,lng:shot.lng,accuracy:shot.acc,photo:path,items:cart,order_total:total(),paid:+$('paid').value||0,mode:$('mode').value,note:$('note').value}));
+    ok(await sb.from('visits').insert({retailer:s.code,lat:shot.lat,lng:shot.lng,accuracy:shot.acc,photo:path,items:cart,order_total:total(),paid:+$('paid').value||0,mode:$('mode').value,note:$('note').value,no_order_reason:oR,no_payment_reason:pR}));
     localStorage.removeItem('draft');say('Visit saved');setTimeout(()=>location.reload(),1200);
   }catch(e){$('save').disabled=false;say(e.message)}
 };
@@ -248,7 +256,7 @@ async function visits(from,to){
 const card=(v,url)=>`<article><b>${esc(shopName(v.retailer))}</b><br><small>${new Date(v.at).toLocaleString('en-IN')}, ${esc(v.agent_email)}</small>
 <div>${v.items.map(l=>esc(l.name)+' × '+esc(l.qty)).join('<br>')}</div>
 <div>Order ${rs(v.order_total)}, <span class="money">received ${rs(v.paid)}</span> ${v.paid>0?esc(v.mode):''}</div>
-<div>${esc(v.note)}</div>
+<div>${esc(v.note)}</div>${v.no_order_reason||v.no_payment_reason?`<div class="soft">${esc([v.no_order_reason&&'No order: '+v.no_order_reason,v.no_payment_reason&&'No payment: '+v.no_payment_reason].filter(Boolean).join(' | '))}</div>`:''}
 <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${+v.lat},${+v.lng}">See location on map</a> (±${Math.round(v.accuracy)} m)
 ${url?`<img src="${esc(url)}" alt="Visit photo" loading="lazy">`:''}${isBoss?`<br><button class="link" data-del="${+v.id}">Cancel this entry</button>`:''}</article>`;
 async function mine(){
@@ -272,8 +280,8 @@ async function report(){
 $('from').onchange=$('to').onchange=report;
 $('csv').onclick=()=>{
   const q=s=>{if(typeof s==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return `"${String(s??'').replace(/"/g,'""')}"`};
-  const out=[['Date','Agent','Retailer','Items','Order','Paid','Mode','Note','Latitude','Longitude'],
-    ...rows.map(r=>[new Date(r.at).toLocaleString('en-IN'),r.agent_email,shopName(r.retailer),r.items.map(l=>`${l.name} x${l.qty}`).join('; '),r.order_total,r.paid,r.mode,r.note,r.lat,r.lng])];
+  const out=[['Date','Agent','Retailer','Items','Order','Paid','Mode','Note','No order reason','No payment reason','Latitude','Longitude'],
+    ...rows.map(r=>[new Date(r.at).toLocaleString('en-IN'),r.agent_email,shopName(r.retailer),r.items.map(l=>`${l.name} x${l.qty}`).join('; '),r.order_total,r.paid,r.mode,r.note,r.no_order_reason,r.no_payment_reason,r.lat,r.lng])];
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\ufeff'+out.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));
   a.download='visits.csv';a.click();
@@ -326,33 +334,49 @@ document.querySelectorAll('[data-t]').forEach(el=>el.onchange=async()=>{
 });
 
 // Start / end day (agent)
-let shift=null,shiftRows=[],dsr=[];
+let shift=null,shiftRows=[],dsr=[],mode='start';
 const hm=t=>new Date(t).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'});
 const here=()=>new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(p=>res(p.coords),()=>rej(new Error('GPS failed. Turn on location and allow it for this site.')),{enableHighAccuracy:true,timeout:20000,maximumAge:0}));
+const tidy=async()=>{try{await sb.rpc('auto_end_idle')}catch{}};
+const fill=(id,a)=>{$(id).innerHTML=`<option value="">${a[0]}</option>`+a.slice(1).map(x=>`<option>${x}</option>`).join('')};
+fill('noOrder',['Reason for no order…','Has enough stock','Price too high','Owner not available','Shop closed','Will order later','Buys another brand','Other']);
+fill('noPay',['Reason for no payment…','Owner not available','Shop closed','Promised to pay later','Cash problem','Payment dispute','Not due yet','Other']);
+fill('leaveWhy',['Reason for leave…','Not well','Family reason','Festival or holiday','Other']);
+const refreshWhy=()=>{$('noOrder').hidden=cart.length>0;$('noPay').hidden=(+$('paid').value||0)>0};
+$('paid').addEventListener('input',refreshWhy);
+const reasonOf=id=>{const v=$(id).value;return v==='Other'?($('note').value.trim()?'Other: '+$('note').value.trim():''):v};
 async function dayState(){
-  try{
-    const s=ok(await sb.from('shifts').select('*').order('start_at',{ascending:false}).limit(1));
-    shift=s[0]&&s[0].day===day()?s[0]:null;
-  }catch{$('dayInfo').textContent='Day tracking is not ready. Ask the admin to run add-day-report.sql.';$('work').hidden=false;return}
-  const open=shift&&!shift.end_at;
-  $('dayInfo').textContent=!shift?'Your day has not started.':open?'Day started at '+hm(shift.start_at):`Day ended. ${hm(shift.start_at)} to ${hm(shift.end_at)}.`;
-  $('dayBtn').textContent=shift?'End day':'Start day';$('dayBtn').hidden=!!shift&&!open;
-  $('dayNote').hidden=!open;$('work').hidden=!open;
+  try{await tidy();const s=ok(await sb.from('shifts').select('*').order('day',{ascending:false}).limit(1));shift=s[0]&&s[0].day===day()?s[0]:null}
+  catch{$('dayInfo').textContent='Day tracking is not ready. Ask the admin to run the latest SQL file.';$('work').hidden=false;return}
+  const leave=shift?.leave_reason,open=shift&&!leave&&!shift.end_at,auto=shift&&!leave&&shift.end_at&&shift.auto_ended;
+  $('dayInfo').textContent=!shift?'Your day has not started.':leave?'On leave today: '+leave:open?'Day started at '+hm(shift.start_at):auto?`Day was ended automatically (no activity for 2 h 20 m) at ${hm(shift.end_at)}.`:`Day ended. ${hm(shift.start_at)} to ${hm(shift.end_at)}.`;
+  mode=!shift||leave?'start':open?'end':auto?'resume':'done';
+  $('dayBtn').textContent={start:'Start day',end:'End day',resume:'Resume day'}[mode]||'';$('dayBtn').hidden=mode==='done';
+  $('dayNote').hidden=mode!=='end';$('work').hidden=mode!=='end';
+  $('leaveBtn').hidden=!!shift;$('leaveBtn').textContent='I’m on leave today';$('leaveWhy').hidden=true;
 }
 $('dayBtn').onclick=async()=>{
   const b=$('dayBtn');
-  if(shift&&!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to end the day';return}
+  if(mode==='end'&&!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to end the day';return}
   b.disabled=true;
   try{
-    const p=await here();
-    if(shift)ok(await sb.rpc('end_day',{lat:p.latitude,lng:p.longitude,note:$('dayNote').value}));
-    else ok(await sb.rpc('start_day',{lat:p.latitude,lng:p.longitude}));
-    delete b.dataset.sure;await dayState();
-  }catch(e){say(e.message);delete b.dataset.sure;b.textContent=shift?'End day':'Start day'}
-  b.disabled=false;
+    if(mode==='resume')ok(await sb.rpc('resume_day'));
+    else{const p=await here();
+      if(mode==='end')ok(await sb.rpc('end_day',{lat:p.latitude,lng:p.longitude,note:$('dayNote').value}));
+      else ok(await sb.rpc('start_day',{lat:p.latitude,lng:p.longitude}))}
+  }catch(e){say(e.message)}
+  delete b.dataset.sure;await dayState();b.disabled=false;
+};
+$('leaveBtn').onclick=async()=>{
+  const w=$('leaveWhy');
+  if(w.hidden){w.hidden=false;$('leaveBtn').textContent='Confirm leave';return}
+  if(!w.value)return say('Choose the reason for your leave.');
+  try{ok(await sb.rpc('mark_leave',{reason:w.value}))}catch(e){say(e.message)}
+  await dayState();
 };
 
 // Day report (admin)
+const why=v=>{const c={};v.forEach(r=>[r.no_order_reason&&'No order: '+r.no_order_reason,r.no_payment_reason&&'No payment: '+r.no_payment_reason].filter(Boolean).forEach(k=>c[k]=(c[k]||0)+1));const e=Object.entries(c);return e.length?'Reasons given: '+e.map(([k,n])=>n>1?`${k} (x${n})`:k).join('; ')+'.':''};
 const dist=(a,b)=>{const r=Math.PI/180,x=Math.sin((b[0]-a[0])*r/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin((b[1]-a[1])*r/2)**2;return 12742*Math.asin(Math.sqrt(x))};
 const pl=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
 const dur=m=>m>=60?`${Math.floor(m/60)} h ${Math.round(m%60)} m`:`${Math.round(m)} m`;
@@ -364,21 +388,23 @@ function buildDsr(){
   rows.forEach(r=>slot(r.agent_email,day0(r.at)).v.push(r));
   dsr=[...g.values()].sort((a,b)=>b.d.localeCompare(a.d)||a.email.localeCompare(b.email)).map(x=>{
     const v=x.v.sort((a,b)=>new Date(a.at)-new Date(b.at)),s=x.s,who=String(x.email).split('@')[0];
+    if(s?.leave_reason)return{...x,v,who,text:`${who} was on leave (${s.leave_reason}).`+(v.length?` ${pl(v.length,'visit')} still recorded.`:'')};
     const sum=k=>v.reduce((a,r)=>a+Number(r[k]),0),orders=v.filter(r=>r.order_total>0),pays=v.filter(r=>r.paid>0);
     const modes={};pays.forEach(r=>modes[r.mode]=(modes[r.mode]||0)+Number(r.paid));
-    const pts=[s&&[s.start_lat,s.start_lng],...v.map(r=>[r.lat,r.lng]),s?.end_at&&[s.end_lat,s.end_lng]].filter(Boolean);
+    const pts=[s&&[s.start_lat,s.start_lng],...v.map(r=>[r.lat,r.lng]),s?.end_lat!=null&&[s.end_lat,s.end_lng]].filter(Boolean);
     let km=0;for(let i=1;i<pts.length;i++)km+=dist(pts[i-1],pts[i]);
     const top=(a,k)=>a.reduce((m,r)=>!m||r[k]>m[k]?r:m,null),bo=top(orders,'order_total'),bp=top(pays,'paid');
     let gap=null;for(let i=1;i<v.length;i++){const m=(new Date(v[i].at)-new Date(v[i-1].at))/6e4;if(m>90&&(!gap||m>gap.m))gap={m,a:v[i-1].at,b:v[i].at}}
     const weak=v.filter(r=>r.accuracy>100).length,idle=v.filter(r=>!(r.order_total>0)&&!(r.paid>0)).length;
     const endT=s?(s.end_at?new Date(s.end_at):v.length?new Date(v[v.length-1].at):new Date(s.start_at)):null;
-    const flags=[gap&&`a gap of ${dur(gap.m)} between ${hm(gap.a)} and ${hm(gap.b)}`,weak&&`${weak} visit${weak>1?'s':''} with weak GPS (over 100 m)`,idle&&`${idle} visit${idle>1?'s':''} with no order and no payment`,!s&&v.length&&'visits recorded without a Start day',s&&!s.end_at&&x.d<day()&&'the day was never ended'].filter(Boolean);
+    const flags=[gap&&`a gap of ${dur(gap.m)} between ${hm(gap.a)} and ${hm(gap.b)}`,weak&&`${weak} visit${weak>1?'s':''} with weak GPS (over 100 m)`,idle&&`${idle} visit${idle>1?'s':''} with no order and no payment`,!s&&v.length&&'visits recorded without a Start day',s&&!s.end_at&&x.d<day()&&'the day was never ended',s?.auto_ended&&`the day was ended automatically after 2 h 20 m with no activity (at ${hm(s.end_at)})`].filter(Boolean);
     const text=[
       !s?`${who} did not press Start day.`:`${who} started at ${hm(s.start_at)}`+(s.end_at?` and ended at ${hm(s.end_at)} (${dur((endT-new Date(s.start_at))/6e4)} in the field).`:' and has not ended the day yet.'),
       `${pl(v.length,'visit')} to ${pl(new Set(v.map(r=>r.retailer)).size,'retailer')}, ${pl(orders.length,'order')} worth ${rs(sum('order_total'))}, ${rs(sum('paid'))} collected`+(pays.length?` (${Object.entries(modes).map(([m,a])=>m+' '+rs(a)).join(', ')}).`:'.'),
       km>0?`About ${km.toFixed(1)} km covered (straight-line, so the real distance is higher).`:'',
       bo?`Biggest order: ${shopName(bo.retailer)} (${rs(bo.order_total)}).`:'',
       bp?`Biggest collection: ${shopName(bp.retailer)} (${rs(bp.paid)}).`:'',
+      why(v),
       flags.length?'Points to check: '+flags.join('; ')+'.':'Nothing unusual to flag.',
       s?.end_note?'Agent note: '+s.end_note:''
     ].filter(Boolean).join(' ');
@@ -387,7 +413,7 @@ function buildDsr(){
 }
 function showDsr(){
   $('dsr').innerHTML=dsr.map((x,i)=>`<article><b>${esc(x.who)}, ${new Date(x.d+'T00:00').toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'})}</b>
-<p>${esc(x.text)}</p>${x.s?`<small>${mapLink(x.s.start_lat,x.s.start_lng,'Start location')}${x.s.end_at?' | '+mapLink(x.s.end_lat,x.s.end_lng,'End location'):''}</small>`:''}
+<p>${esc(x.text)}</p>${x.s&&x.s.start_lat!=null?`<small>${mapLink(x.s.start_lat,x.s.start_lng,'Start location')}${x.s.end_lat!=null?' | '+mapLink(x.s.end_lat,x.s.end_lng,'End location'):''}</small>`:''}
 <button data-copy="${i}">Copy for AI</button></article>`).join('')||'<p class="soft">No activity in these dates.</p>';
 }
 $('dsr').onclick=async e=>{
@@ -396,6 +422,29 @@ $('dsr').onclick=async e=>{
   const msg=`You are an assistant to a pump and electrical goods distributor in India. Below is one field agent's daily sales report (DSR). Write a short summary for the owner: what went well, what looks wrong or risky, which retailers need follow-up for payment, and 3 suggestions for tomorrow. Be plain and specific.\n\n${x.text}\n\nVisit log:\n${log}`;
   try{await navigator.clipboard.writeText(msg);say('Copied. Paste it into Claude or ChatGPT.')}catch{say('Could not copy. Allow clipboard access and try again.')}
 };
+
+// Reminders (push notifications)
+const u8=k=>Uint8Array.from(atob(k.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function subscribePush(reg){
+  const key=u8(ok(await sb.rpc('push_key'))),opt={userVisibleOnly:true,applicationServerKey:key};
+  let sub;
+  try{sub=await reg.pushManager.subscribe(opt)}
+  catch{await (await reg.pushManager.getSubscription())?.unsubscribe();sub=await reg.pushManager.subscribe(opt)}
+  const j=sub.toJSON();
+  ok(await sb.rpc('save_push',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth}));
+}
+async function setupPush(){
+  const info=$('pushInfo'),btn=$('pushBtn');btn.hidden=true;
+  if(!('serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window)){info.textContent='Reminders are not supported here. On iPhone, add the app to the Home Screen first.';return}
+  try{
+    await navigator.serviceWorker.register('sw.js');
+    const reg=await navigator.serviceWorker.ready;
+    if(Notification.permission==='denied'){info.textContent='Notifications are blocked. Allow them for this app in the phone settings.';return}
+    if(Notification.permission==='default'){info.textContent='Reminders are off.';btn.hidden=false;btn.onclick=async()=>{if(await Notification.requestPermission()==='granted')setupPush()};return}
+    await subscribePush(reg);info.textContent='Reminders are on for this phone.';
+  }catch(e){info.textContent='Could not turn on reminders: '+e.message}
+}
+$('testPush').onclick=async()=>{ok(await sb.rpc('send_test_push'));say('Test sent. Phones that allowed notifications should show it within a minute.')};
 
 const tabs=document.querySelectorAll('[data-tab]');
 tabs.forEach(b=>b.onclick=()=>tabs.forEach(x=>{x.setAttribute('aria-pressed',x===b);$(x.dataset.tab).hidden=x!==b}));
